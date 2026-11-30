@@ -7,6 +7,7 @@
 ## Tính năng
 
 - **Điều khiển TV LG và Toshiba:** các phím Nguồn, Tắt tiếng, Nguồn vào, Âm lượng, Kênh, mũi tên, OK, Quay lại, Menu qua cổng hồng ngoại (mã NEC lấy từ IRDB, chưa thử trên mọi đời TV). Giao diện có vòng mũi tên, hai thanh Vol/CH và hiệu ứng khi nhấn; nút tắt tiếng đổi biểu tượng luân phiên (app chỉ đoán theo số lần bấm vì hồng ngoại một chiều). Điện thoại không học được mã, nên hãng khác cần thêm mã vào `lib/tv.dart`.
+- **TV LG qua Wi-Fi (điện thoại không cần đèn IR):** trên trang TV LG bấm biểu tượng Wi-Fi, nhập địa chỉ IP của TV, bấm Ghép đôi rồi chọn Đồng ý trên TV. Sau đó các phím chạy qua mạng; máy có IR sẽ tự quay về hồng ngoại nếu Wi-Fi lỗi. Tắt TV qua Wi-Fi luôn được; bật TV cần địa chỉ MAC và TV bật tùy chọn bật qua mạng. Chỉ dùng được với TV webOS cùng Wi-Fi với điện thoại.
 - **Màn hình chính kiểu smart home:** các thiết bị là hình tròn quanh nút điện thoại ở giữa. Nút giữa đập như nhịp tim và phát sóng; thiết bị bị sóng đẩy nhẹ khi sóng tới. Chỉ thiết bị vừa được điều khiển có đường nối và cung màu đồng hướng vào nút giữa. Kéo để đặt vị trí (nhớ trên máy), chạm để mở điều khiển, giữ lâu để đổi tên hoặc xóa, menu ba chấm để thêm. Thêm được điều hòa và TV (LG, Toshiba). Dòng chữ nhỏ dưới tiêu đề cho biết trạng thái đồng bộ Firebase, chạm để đồng bộ ngay.
 - **Điều khiển điều hòa:** Nguồn, Chế độ (Lạnh, Khô, Quạt, Tự động, Sưởi), Nhiệt độ, Quạt, Đảo gió, Ngủ, Đèn, Turbo. Nút nào giao thức không hỗ trợ thì bị làm mờ.
 - **Trợ lý Giọng nói AI hoạt động cho toàn bộ thiết bị (Điều hòa & TV):** Nhận diện câu lệnh tiếng Việt tự nhiên cho cả điều hòa ("Bật 24 độ chế độ làm lạnh", "Nóng quá hạ 2 độ", "Bật sưởi 28 độ quạt mạnh", "Tắt điều hòa") và TV ("Bật TV", "Tắt tivi", "Tăng âm lượng", "Giảm 3 nấc âm lượng", "Tắt tiếng TV", "Chuyển kênh", "Mở menu TV", "Nguồn vào HDMI", "Bấm OK"). Tích hợp trực tiếp trên mọi màn hình: Smart Home Hub, Điều hòa (AcPage) và TV (TvPage). Bộ xử lý Local Smart NLP hoạt động 100% offline; hỗ trợ kết nối Google Gemini AI Cloud hoặc OpenRouter với danh sách các mô hình Miễn phí (Llama 3.3 70B, DeepSeek R1, Gemini 2.0 Flash Lite, Qwen 2.5 32B, Mistral 7B).
@@ -108,6 +109,7 @@ Lưu ý: IR chỉ truyền một chiều, app không biết điều hòa thật 
 lib/
   main.dart            Màn điều khiển điều hòa (AcPage), trạng thái màn hình, gọi sang Kotlin
   tv.dart              Mã NEC của TV (LG, Toshiba), hàm tạo xung và màn điều khiển TV (TvPage)
+  lg_wifi.dart         Điều khiển TV LG webOS qua Wi-Fi (SSAP trên WebSocket, Wake-on-LAN)
   hub.dart             Màn hình chính kéo thả (HubPage), vị trí mặc định quanh tâm, hàm `separate` đẩy thiết bị ra như bong bóng
   settings.dart        Cài đặt toàn cục (đăng nhập Google, đồng bộ, cấu hình AI) và AiConfig dùng chung
   protocols.dart       Enum và mã hóa 11 giao thức (hàm thuần, không phụ thuộc Flutter)
