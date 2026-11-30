@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'ai_assistant.dart';
 import 'db.dart';
+import 'lg_wifi.dart';
 import 'main.dart' show sendIr;
 import 'settings.dart';
 
@@ -74,6 +77,9 @@ class _TvPageState extends State<TvPage> {
   TvBrand brand = TvBrand.lg;
   String status = '';
   bool muted = false; // shortcut: app đoán theo số lần bấm, không đọc được trạng thái thật của TV; lệch thì bấm thêm một lần
+  bool hasIr = true;
+  Map<String, dynamic>? wifi; // {host, key, mac}: ghép đôi Wi-Fi với TV LG, chỉ lưu trên máy này
+  LgWifi? _tv;
 
   @override
   void initState() {
@@ -81,28 +87,198 @@ class _TvPageState extends State<TvPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _tv?.close();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     final list = await Db.devices();
     final d = list.where((e) => e['id'] == widget.deviceId);
     if (d.isEmpty || !mounted) return;
-    final hasIr = await const MethodChannel('ir').invokeMethod<bool>('hasIr') ?? false;
+    final ir = await const MethodChannel('ir').invokeMethod<bool>('hasIr') ?? false;
+    final w = await Db.getMeta('lgwifi_${widget.deviceId}');
     setState(() {
       name = d.first['name'] as String;
       brand = tvBrandOf(d.first['proto']);
-      status = hasIr ? '' : 'Máy này không có cổng hồng ngoại';
+      hasIr = ir;
+      wifi = (w == null || w.isEmpty) ? null : jsonDecode(w) as Map<String, dynamic>;
+      status = ir || wifi != null
+          ? ''
+          : brand == TvBrand.lg
+          ? 'Máy này không có cổng hồng ngoại: bấm biểu tượng Wi-Fi để ghép đôi với TV'
+          : 'Máy này không có cổng hồng ngoại';
     });
+  }
+
+  // ---------- Wi-Fi (TV LG webOS) ----------
+
+  Future<void> _saveWifi(Map<String, dynamic>? w) async {
+    wifi = w;
+    if (w == null) {
+      _tv?.close();
+      _tv = null;
+    }
+    await Db.setMeta('lgwifi_${widget.deviceId}', w == null ? '' : jsonEncode(w));
+  }
+
+  Future<LgWifi> _connectWifi() async {
+    final t = _tv;
+    if (t != null && t.connected) return t;
+    final n = LgWifi(wifi!['host'] as String, clientKey: wifi!['key'] as String?);
+    await n.connect();
+    _tv = n;
+    if (n.clientKey != wifi!['key']) await _saveWifi({...wifi!, 'key': n.clientKey});
+    return n;
+  }
+
+  /// Gửi một phím qua Wi-Fi. Trả về trạng thái tắt tiếng mới nếu là phím mute.
+  Future<bool?> _pressWifi(TvKey k) async {
+    if (k == TvKey.power) {
+      try {
+        await (await _connectWifi()).request('ssap://system/turnOff');
+        _tv?.close();
+        _tv = null;
+      } catch (_) {
+        // Không kết nối được: nhiều khả năng TV đang tắt, thử đánh thức bằng Wake-on-LAN.
+        final mac = wifi!['mac'] as String?;
+        if (mac == null || mac.isEmpty) rethrow;
+        await LgWifi.wake(mac);
+        if (mounted) setState(() => status = 'Đã gửi tín hiệu bật TV');
+      }
+      return null;
+    }
+    final tv = await _connectWifi();
+    switch (k) {
+      case TvKey.volUp:
+        await tv.request('ssap://audio/volumeUp');
+      case TvKey.volDown:
+        await tv.request('ssap://audio/volumeDown');
+      case TvKey.chUp:
+        await tv.request('ssap://tv/channelUp');
+      case TvKey.chDown:
+        await tv.request('ssap://tv/channelDown');
+      case TvKey.input:
+        await tv.request('ssap://system.launcher/launch', {'id': 'com.webos.app.inputpicker'});
+      case TvKey.up:
+        await tv.button('UP');
+      case TvKey.down:
+        await tv.button('DOWN');
+      case TvKey.left:
+        await tv.button('LEFT');
+      case TvKey.right:
+        await tv.button('RIGHT');
+      case TvKey.ok:
+        await tv.button('ENTER');
+      case TvKey.back:
+        await tv.button('BACK');
+      case TvKey.menu:
+        await tv.button('MENU');
+      case TvKey.mute:
+        final now = !LgWifi.muteOf(await tv.request('ssap://audio/getStatus'));
+        await tv.request('ssap://audio/setMute', {'mute': now});
+        return now;
+      case TvKey.power:
+        break;
+    }
+    return null;
+  }
+
+  Future<void> _wifiSetup() async {
+    final host = TextEditingController(text: wifi?['host'] as String? ?? '');
+    final mac = TextEditingController(text: wifi?['mac'] as String? ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Kết nối Wi-Fi (TV LG webOS)'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Bật TV, nối cùng Wi-Fi với điện thoại. Nhập địa chỉ IP của TV (trên TV: Cài đặt, Mạng). '
+                  'Khi TV hỏi, chọn Đồng ý. Địa chỉ MAC chỉ cần nếu muốn bật TV từ xa (tự điền được thì để trống).',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: host,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Địa chỉ IP, ví dụ 192.168.1.20'),
+            ),
+            TextField(
+              controller: mac,
+              decoration: const InputDecoration(labelText: 'Địa chỉ MAC (không bắt buộc)'),
+            ),
+          ],
+        ),
+        actions: [
+          if (wifi != null)
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Xóa kết nối')),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Ghép đôi')),
+        ],
+      ),
+    );
+    if (ok == null) return;
+    if (!ok) {
+      await _saveWifi(null);
+      if (mounted) setState(() => status = 'Đã xóa kết nối Wi-Fi');
+      return;
+    }
+    final ip = host.text.trim();
+    if (ip.isEmpty) return;
+    setState(() => status = 'Đang ghép đôi: hãy bấm Đồng ý trên màn hình TV...');
+    try {
+      _tv?.close();
+      final old = wifi; // cùng địa chỉ IP thì dùng lại khóa cũ, không phải ghép đôi lại
+      final key = old != null && old['host'] == ip ? (old['key'] as String?) : null;
+      final t = LgWifi(ip, clientKey: key);
+      await t.connect();
+      var m = mac.text.trim();
+      if (m.isEmpty) {
+        try {
+          // device_id của TV LG thường chính là địa chỉ MAC; không có thì bỏ qua.
+          final info = await t.request('ssap://com.webos.service.update/getCurrentSWInformation');
+          m = '${info['device_id'] ?? ''}';
+          if (m.length != 17) m = '';
+        } catch (_) {}
+      }
+      _tv = t;
+      await _saveWifi({'host': ip, 'key': t.clientKey, 'mac': m});
+      if (mounted) setState(() => status = 'Đã ghép đôi Wi-Fi với TV');
+    } catch (e) {
+      if (mounted) setState(() => status = 'Ghép đôi không được: $e');
+    }
   }
 
   Future<void> _press(TvKey k) async {
     HapticFeedback.lightImpact();
+    bool? realMute;
+    var viaWifi = false;
+    if (wifi != null) {
+      try {
+        realMute = await _pressWifi(k);
+        viaWifi = true;
+      } catch (e) {
+        _tv?.close();
+        _tv = null;
+        if (!hasIr) {
+          if (mounted) setState(() => status = 'Không gửi được qua Wi-Fi: $e');
+          return;
+        }
+        // Có hồng ngoại: thử lại bằng hồng ngoại bên dưới.
+      }
+    }
     try {
-      await sendIr(tvPattern(brand, k));
+      if (!viaWifi) await sendIr(tvPattern(brand, k));
       Db.setMeta('last_ctrl', '${widget.deviceId}'); // hub nối đường tới thiết bị này
       if (!mounted) return;
       setState(() {
-        status = '';
+        if (k != TvKey.power || !status.startsWith('Đã gửi tín hiệu bật')) status = '';
         if (k == TvKey.mute) {
-          muted = !muted;
+          muted = realMute ?? !muted;
         } else if (k == TvKey.volUp || k == TvKey.volDown) {
           muted = false; // chỉnh âm lượng thì TV tự bỏ tắt tiếng
         }
@@ -267,6 +443,12 @@ class _TvPageState extends State<TvPage> {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Colors.white, fontSize: 16)),
                     ),
+                    if (brand == TvBrand.lg)
+                      IconButton(
+                        icon: Icon(Icons.wifi, color: wifi != null ? const Color(0xFFC9803F) : Colors.white),
+                        onPressed: _wifiSetup,
+                        tooltip: 'Kết nối Wi-Fi',
+                      ),
                     IconButton(
                       icon: const Icon(Icons.auto_awesome, color: Colors.white),
                       onPressed: _openAiAssistant,
